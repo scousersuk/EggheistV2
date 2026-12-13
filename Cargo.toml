@@ -1,0 +1,40 @@
+[package]
+name = "heist"
+version = "3.4.1"
+edition = "2021"
+description = "Aniimo Chaos Egg Heist Maps"
+
+[[bin]]
+name = "AniimoChaosEggHeistMaps"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "persistence", "x11", "wayland"] }
+egui = "0.31"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Windows' own TLS (SChannel) instead of rustls: rustls needs `ring`, which needs a C compiler.
+ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
+
+[dev-dependencies]
+# JPEG and WebP only for the screenshot checks in detect.rs tests.
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "webp"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
