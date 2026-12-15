@@ -24,6 +24,9 @@ pub struct Dungeon {
     /// Map family shown after the layout number, e.g. "Caves" for the Season 2 Crystal Cavern.
     #[serde(default)]
     pub zone: String,
+    /// Tide Pearl altars (Caves only), from the game's room data; only some hold a pearl each run.
+    #[serde(default)]
+    pub altars: Vec<Spot>,
 }
 
 impl Dungeon {
@@ -261,6 +264,17 @@ mod tests {
         assert_eq!(chaos, (71..=80).collect::<Vec<_>>());
         assert_eq!(only_caves(maps_for(&all, "nightmare")).len(), 10);
         assert_eq!(only_caves(maps_for(&all, "normal")).len(), maps_for(&all, "normal").len());
+    }
+
+    #[test]
+    fn caves_altars_match_game_counts_and_sit_on_the_map() {
+        // Counts from the game's room tables (pmdata.bin, client build 4175311).
+        let want = [9, 8, 9, 10, 10, 7, 10, 10, 10, 12];
+        for dungeon in &load_dungeons() {
+            let expect = if dungeon.zone == CAVES { want[(dungeon.layout - 71) as usize] } else { 0 };
+            assert_eq!(dungeon.altars.len(), expect, "layout {}", dungeon.layout);
+            assert!(dungeon.altars.iter().all(|s| (0.0..=1.0).contains(&s.x) && (0.0..=1.0).contains(&s.y)));
+        }
     }
 
     #[test]

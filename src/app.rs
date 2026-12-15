@@ -22,6 +22,8 @@ const MUTED: Color32 = Color32::from_rgb(164, 156, 140);
 const ACCENT: Color32 = Color32::from_rgb(227, 155, 58);
 const BLUE: Color32 = Color32::from_rgb(74, 163, 255);
 const ORANGE: Color32 = Color32::from_rgb(255, 154, 26);
+const PEARL: Color32 = Color32::from_rgb(240, 232, 255);
+const TIDE: Color32 = Color32::from_rgb(32, 160, 150);
 const GREEN: Color32 = Color32::from_rgb(64, 186, 104);
 const BORDER: Color32 = Color32::from_rgb(58, 52, 44);
 const DEFAULT_FEED: &str = "https://github.com/scousersuk/EggheistV2/releases/latest/download/version.json";
@@ -76,7 +78,11 @@ pub struct Settings {
     #[serde(default)] pub card_w: f32,
     /// Open the map the game is showing, found from the game window's picture.
     #[serde(default)] pub auto_detect: bool,
+    /// Show the Caves Tide Pearl altars; on unless turned off, also for settings saved before 3.5.
+    #[serde(default = "yes")] pub altar: bool,
 }
+
+fn yes() -> bool { true }
 
 impl Default for Settings {
     fn default() -> Self {
@@ -97,6 +103,7 @@ impl Default for Settings {
             collect_picks: HashMap::new(),
             card_w: 0.0,
             auto_detect: false,
+            altar: true,
         }
     }
 }
@@ -1054,6 +1061,11 @@ impl HeistApp {
                 for (label, on) in [("Door", self.settings.door), ("Key", self.settings.key), ("Egg", self.settings.egg)] {
                     if ring_toggle(ui, label, on).clicked() { toggles.push(label); }
                 }
+                ui.add_space(4.0);
+                ui.label(RichText::new("Caves").color(MUTED).size(12.0));
+                if ring_toggle(ui, "Tide Pearl altars", self.settings.altar)
+                    .on_hover_text("Altars where a Tide Pearl can be. A pearl brings low tide sooner.")
+                    .clicked() { toggles.push("Altar"); }
                 ui.add_space(8.0);
                 ui.label(RichText::new(format!("Version {APP_VERSION}")).color(MUTED).size(12.0));
                 match &self.updater.phase {
@@ -1083,6 +1095,7 @@ impl HeistApp {
                 "Door" => self.settings.door = !self.settings.door,
                 "Key" => self.settings.key = !self.settings.key,
                 "Egg" => self.settings.egg = !self.settings.egg,
+                "Altar" => self.settings.altar = !self.settings.altar,
                 _ => {}
             }
             self.persist();
@@ -1313,6 +1326,13 @@ impl HeistApp {
             let on = chosen.iter().any(|stop| matches!(stop, Stop::Egg(i) if *i == index));
             paint_mark(painter, hit, marks.map(|m| &m.egg), self.settings.egg || on, false, on);
             hits.push((hit, Stop::Egg(index)));
+        }
+        if self.settings.altar {
+            // Pearl-white dot with a teal rim; not a route stop, since which altars hold a pearl changes each run.
+            for spot in &dungeon.altars {
+                let rect = place(*spot, 0.6);
+                painter.circle(rect.center(), rect.width() * 0.5, PEARL, Stroke::new((rect.width() * 0.12).clamp(1.5, 4.0), TIDE));
+            }
         }
         hits
     }
@@ -1996,6 +2016,9 @@ mod tests {
         let saved = serde_json::to_string(&settings).unwrap();
         let loaded: Settings = serde_json::from_str(&saved).unwrap();
         assert!(!loaded.door && loaded.key && !loaded.egg);
+        // Settings saved before the altar toggle existed still show altars.
+        let old = saved.replace(",\"altar\":true", "");
+        assert!(!old.contains("altar") && serde_json::from_str::<Settings>(&old).unwrap().altar);
         assert_eq!(loaded.collect_picks.get("evercrystal").unwrap(), &vec![0]);
     }
 
