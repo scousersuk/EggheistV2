@@ -27,6 +27,13 @@ pub struct Dungeon {
     /// Tide Pearl altars (Caves only), from the game's room data; only some hold a pearl each run.
     #[serde(default)]
     pub altars: Vec<Spot>,
+    /// Key room exit teleports (Caves only): puppet 710049 in the game's room data.
+    #[serde(default)]
+    pub tp_exits: Vec<Spot>,
+    /// Possible key room entrance teleports (Caves only): the game data holds only a spot, with no object,
+    /// and more spots than key rooms, so which ones are live each run is unconfirmed.
+    #[serde(default)]
+    pub tp_maybe: Vec<Spot>,
 }
 
 impl Dungeon {
@@ -274,6 +281,17 @@ mod tests {
             let expect = if dungeon.zone == CAVES { want[(dungeon.layout - 71) as usize] } else { 0 };
             assert_eq!(dungeon.altars.len(), expect, "layout {}", dungeon.layout);
             assert!(dungeon.altars.iter().all(|s| (0.0..=1.0).contains(&s.x) && (0.0..=1.0).contains(&s.y)));
+        }
+    }
+
+    #[test]
+    fn caves_teleports_two_exits_and_some_entrances_on_the_map() {
+        for dungeon in &load_dungeons() {
+            let caves = dungeon.zone == CAVES;
+            assert_eq!(dungeon.tp_exits.len(), if caves { 2 } else { 0 }, "layout {}", dungeon.layout);
+            assert_eq!(dungeon.tp_maybe.is_empty(), !caves, "layout {}", dungeon.layout);
+            let all = dungeon.tp_exits.iter().chain(&dungeon.tp_maybe);
+            assert!(all.into_iter().all(|s| (0.0..=1.0).contains(&s.x) && (0.0..=1.0).contains(&s.y)));
         }
     }
 

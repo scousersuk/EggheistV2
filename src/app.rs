@@ -24,6 +24,7 @@ const BLUE: Color32 = Color32::from_rgb(74, 163, 255);
 const ORANGE: Color32 = Color32::from_rgb(255, 154, 26);
 const PEARL: Color32 = Color32::from_rgb(240, 232, 255);
 const TIDE: Color32 = Color32::from_rgb(32, 160, 150);
+const PORTAL: Color32 = Color32::from_rgb(190, 90, 255);
 const GREEN: Color32 = Color32::from_rgb(64, 186, 104);
 const BORDER: Color32 = Color32::from_rgb(58, 52, 44);
 const DEFAULT_FEED: &str = "https://github.com/scousersuk/EggheistV2/releases/latest/download/version.json";
@@ -80,6 +81,8 @@ pub struct Settings {
     #[serde(default)] pub auto_detect: bool,
     /// Show the Caves Tide Pearl altars; on unless turned off, also for settings saved before 3.5.
     #[serde(default = "yes")] pub altar: bool,
+    /// Show the Caves key room teleports.
+    #[serde(default = "yes")] pub teleport: bool,
 }
 
 fn yes() -> bool { true }
@@ -104,6 +107,7 @@ impl Default for Settings {
             card_w: 0.0,
             auto_detect: false,
             altar: true,
+            teleport: true,
         }
     }
 }
@@ -1066,6 +1070,9 @@ impl HeistApp {
                 if ring_toggle(ui, "Tide Pearl altars", self.settings.altar)
                     .on_hover_text("Altars where a Tide Pearl can be. A pearl brings low tide sooner.")
                     .clicked() { toggles.push("Altar"); }
+                if ring_toggle(ui, "Key room teleports", self.settings.teleport)
+                    .on_hover_text("Solid purple: teleport out of a key room. Hollow purple: possible teleport into a key room, not confirmed; only some are live each run.")
+                    .clicked() { toggles.push("Teleport"); }
                 ui.add_space(8.0);
                 ui.label(RichText::new(format!("Version {APP_VERSION}")).color(MUTED).size(12.0));
                 match &self.updater.phase {
@@ -1096,6 +1103,7 @@ impl HeistApp {
                 "Key" => self.settings.key = !self.settings.key,
                 "Egg" => self.settings.egg = !self.settings.egg,
                 "Altar" => self.settings.altar = !self.settings.altar,
+                "Teleport" => self.settings.teleport = !self.settings.teleport,
                 _ => {}
             }
             self.persist();
@@ -1332,6 +1340,17 @@ impl HeistApp {
             for spot in &dungeon.altars {
                 let rect = place(*spot, 0.6);
                 painter.circle(rect.center(), rect.width() * 0.5, PEARL, Stroke::new((rect.width() * 0.12).clamp(1.5, 4.0), TIDE));
+            }
+        }
+        if self.settings.teleport {
+            // Exits are confirmed in the game data: solid. Entrances are only possible spots: hollow.
+            for spot in &dungeon.tp_exits {
+                let rect = place(*spot, 0.6);
+                painter.circle(rect.center(), rect.width() * 0.5, PORTAL, Stroke::new((rect.width() * 0.12).clamp(1.5, 4.0), Color32::WHITE));
+            }
+            for spot in &dungeon.tp_maybe {
+                let rect = place(*spot, 0.6);
+                painter.circle_stroke(rect.center(), rect.width() * 0.45, Stroke::new((rect.width() * 0.16).clamp(2.0, 5.0), PORTAL));
             }
         }
         hits
