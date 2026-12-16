@@ -1,6 +1,6 @@
 [package]
 name = "heist"
-version = "3.5.2"
+version = "3.5.3"
 edition = "2021"
 description = "Aniimo Chaos Egg Heist Maps"
 
