@@ -22,9 +22,6 @@ const MUTED: Color32 = Color32::from_rgb(164, 156, 140);
 const ACCENT: Color32 = Color32::from_rgb(227, 155, 58);
 const BLUE: Color32 = Color32::from_rgb(74, 163, 255);
 const ORANGE: Color32 = Color32::from_rgb(255, 154, 26);
-const PEARL: Color32 = Color32::from_rgb(240, 232, 255);
-const TIDE: Color32 = Color32::from_rgb(32, 160, 150);
-const PORTAL: Color32 = Color32::from_rgb(190, 90, 255);
 const GREEN: Color32 = Color32::from_rgb(64, 186, 104);
 const BORDER: Color32 = Color32::from_rgb(58, 52, 44);
 const DEFAULT_FEED: &str = "https://github.com/scousersuk/EggheistV2/releases/latest/download/version.json";
@@ -131,7 +128,7 @@ impl Settings {
     }
 }
 
-struct Marks { blue: TextureHandle, orange: TextureHandle, key: TextureHandle, egg: TextureHandle }
+struct Marks { blue: TextureHandle, orange: TextureHandle, key: TextureHandle, egg: TextureHandle, altar: TextureHandle, teleport: TextureHandle, teleport_maybe: TextureHandle }
 
 pub struct HeistApp {
     dungeons: Vec<Dungeon>,
@@ -401,13 +398,16 @@ impl HeistApp {
             return;
         }
         let load = |file: &str, name: &str| self.read_image(file).ok().map(|img| upload(ctx, name, &img));
-        if let (Some(blue), Some(orange), Some(key), Some(egg)) = (
+        if let (Some(blue), Some(orange), Some(key), Some(egg), Some(altar), Some(teleport), Some(teleport_maybe)) = (
             load("marks/door-blue.png", "mark-blue"),
             load("marks/door-orange.png", "mark-orange"),
             load("marks/key.png", "mark-key"),
             load("marks/egg.png", "mark-egg"),
+            load("marks/altar.png", "mark-altar"),
+            load("marks/teleport.png", "mark-teleport"),
+            load("marks/teleport-maybe.png", "mark-teleport-maybe"),
         ) {
-            self.marks = Some(Marks { blue, orange, key, egg });
+            self.marks = Some(Marks { blue, orange, key, egg, altar, teleport, teleport_maybe });
         }
     }
 
@@ -1071,7 +1071,7 @@ impl HeistApp {
                     .on_hover_text("Altars where a Tide Pearl can be. A pearl brings low tide sooner.")
                     .clicked() { toggles.push("Altar"); }
                 if ring_toggle(ui, "Key room teleports", self.settings.teleport)
-                    .on_hover_text("Solid purple: teleport out of a key room. Hollow purple: possible teleport into a key room, not confirmed; only some are live each run.")
+                    .on_hover_text("Gold: teleport out of a key room. Grey: possible teleport into a key room, not confirmed; only some are live each run.")
                     .clicked() { toggles.push("Teleport"); }
                 ui.add_space(8.0);
                 ui.label(RichText::new(format!("Version {APP_VERSION}")).color(MUTED).size(12.0));
@@ -1322,6 +1322,15 @@ impl HeistApp {
         let place = |spot: Spot, factor: f32| marker_rect(rect, dungeon, spot, factor, scale, pan);
         paint_mark(painter, place(dungeon.door, 1.4), marks.map(|m| &m.blue), self.settings.door, false, false);
         paint_mark(painter, place(dungeon.orange, 1.4), marks.map(|m| &m.orange), false, true, false);
+        // Caves-only marks, drawn first so the clickable keys and eggs stay on top. Not route stops:
+        // which altars hold a pearl and which entrances are live changes each run.
+        // A little larger than keys: these pictures carry no ring, and their badge has a wide glow margin.
+        let caves_marks = |show: bool, spots: &[Spot], size: f32, tex: Option<&TextureHandle>| {
+            if show { for spot in spots { paint_mark(painter, place(*spot, size), tex, false, false, false); } }
+        };
+        caves_marks(self.settings.altar, &dungeon.altars, 1.3, marks.map(|m| &m.altar));
+        caves_marks(self.settings.teleport, &dungeon.tp_maybe, 1.15, marks.map(|m| &m.teleport_maybe));
+        caves_marks(self.settings.teleport, &dungeon.tp_exits, 1.3, marks.map(|m| &m.teleport));
         let chosen = match &self.screen { Screen::Map(state) => state.stops.clone(), _ => Vec::new() };
         for (index, spot) in dungeon.keys.iter().enumerate() {
             let hit = place(*spot, 1.0);
@@ -1334,24 +1343,6 @@ impl HeistApp {
             let on = chosen.iter().any(|stop| matches!(stop, Stop::Egg(i) if *i == index));
             paint_mark(painter, hit, marks.map(|m| &m.egg), self.settings.egg || on, false, on);
             hits.push((hit, Stop::Egg(index)));
-        }
-        if self.settings.altar {
-            // Pearl-white dot with a teal rim; not a route stop, since which altars hold a pearl changes each run.
-            for spot in &dungeon.altars {
-                let rect = place(*spot, 0.6);
-                painter.circle(rect.center(), rect.width() * 0.5, PEARL, Stroke::new((rect.width() * 0.12).clamp(1.5, 4.0), TIDE));
-            }
-        }
-        if self.settings.teleport {
-            // Exits are confirmed in the game data: solid. Entrances are only possible spots: hollow.
-            for spot in &dungeon.tp_exits {
-                let rect = place(*spot, 0.6);
-                painter.circle(rect.center(), rect.width() * 0.5, PORTAL, Stroke::new((rect.width() * 0.12).clamp(1.5, 4.0), Color32::WHITE));
-            }
-            for spot in &dungeon.tp_maybe {
-                let rect = place(*spot, 0.6);
-                painter.circle_stroke(rect.center(), rect.width() * 0.45, Stroke::new((rect.width() * 0.16).clamp(2.0, 5.0), PORTAL));
-            }
         }
         hits
     }
@@ -1974,6 +1965,15 @@ mod tests {
         assert!(second.top() >= first.bottom() - 1.0, "second collectible should be below the first");
         assert!(placed.tick_right <= first.right() + 1.0 || placed.tick_right <= second.right() + 1.0);
         assert!(first.center().y < 220.0, "first card should be near the top, y {}", first.center().y);
+    }
+
+    #[test]
+    fn every_mark_picture_ships() {
+        // ensure_marks loads all or none, so one missing file would hide every mark.
+        for name in ["door-blue", "door-orange", "key", "egg", "altar", "teleport", "teleport-maybe"] {
+            let img = image::open(format!("marks/{name}.png")).unwrap_or_else(|_| panic!("marks/{name}.png"));
+            assert!(img.width() >= 64 && img.height() >= 64, "{name}");
+        }
     }
 
     #[test]
