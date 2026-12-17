@@ -315,89 +315,9 @@ pub fn route_pixels(grid: &WalkGrid, from: Spot, to: Spot) -> Option<Vec<Px>> {
     Some(pts)
 }
 
-fn path_len(path: &[Px]) -> f32 {
-    path.windows(2).map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y)).sum()
-}
-
-/// Shortest walk from `start` through every stop, in any order, in map pixels; and whether some
-/// leg had no path on the map and was counted as a straight line.
-pub fn tour_len(grid: &WalkGrid, start: Spot, stops: &[Spot]) -> (f32, bool) {
-    let spots: Vec<Spot> = std::iter::once(start).chain(stops.iter().copied()).collect();
-    let n = spots.len();
-    let mut guessed = false;
-    let mut leg = vec![vec![0f32; n]; n];
-    for i in 0..n {
-        for j in i + 1..n {
-            let (a, b) = (spots[i], spots[j]);
-            let len = match route_pixels(grid, a, b).or_else(|| route_pixels(grid, b, a)) {
-                Some(path) => path_len(&path),
-                None => {
-                    guessed = true;
-                    (((b.x - a.x) * grid.w as f64).hypot((b.y - a.y) * grid.h as f64)) as f32
-                }
-            };
-            (leg[i][j], leg[j][i]) = (len, len);
-        }
-    }
-    // A run has at most a few key rooms, so every order is tried.
-    fn best(leg: &[Vec<f32>], at: usize, left: &mut Vec<usize>) -> f32 {
-        if left.is_empty() { return 0.0; }
-        let mut low = f32::MAX;
-        for k in 0..left.len() {
-            let next = left.remove(k);
-            low = low.min(leg[at][next] + best(leg, next, left));
-            left.insert(k, next);
-        }
-        low
-    }
-    (best(&leg, 0, &mut (1..n).collect()), guessed)
-}
-
-/// Which entrance gives the shorter walk through every key room.
-pub fn best_door(grid: &WalkGrid, dungeon: &crate::data::Dungeon) -> crate::data::DoorPick {
-    use crate::data::NearDoor;
-    let (yellow, a) = tour_len(grid, dungeon.orange, &dungeon.keys);
-    let (blue, b) = tour_len(grid, dungeon.door, &dungeon.keys);
-    // `<=`: two empty walks are a tie too.
-    let door = if (yellow - blue).abs() <= 0.05 * yellow.min(blue) {
-        None
-    } else if blue < yellow {
-        Some(NearDoor::Blue)
-    } else {
-        Some(NearDoor::Yellow)
-    };
-    crate::data::DoorPick { door, yellow, blue, guessed: a || b }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tour_tries_every_order() {
-        // Open floor: from the left edge, visiting the far stop first would double back.
-        let floor = image::RgbaImage::from_pixel(400, 40, image::Rgba([200, 180, 150, 255]));
-        let grid = grid_from(&floor, None);
-        let at = |x: f64| Spot { x, y: 0.5 };
-        let (len, guessed) = tour_len(&grid, at(0.05), &[at(0.9), at(0.5)]);
-        assert!(!guessed);
-        assert!(len > 300.0 && len < 360.0, "{len}");
-    }
-
-    /// Prints the pick for every map: cargo test best_door_for_every_map -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn best_door_for_every_map() {
-        for dungeon in &crate::data::load_dungeons() {
-            let path = format!("{}/{}", env!("CARGO_MANIFEST_DIR"), dungeon.src.trim_start_matches(['/', '\\']));
-            let layout = image::open(&path).unwrap().to_rgba8();
-            let upper = image::open(path.replace("layout-", "upper-")).ok().map(|i| i.to_rgba8());
-            let grid = grid_from(&layout, upper.as_ref());
-            let start = std::time::Instant::now();
-            let pick = best_door(&grid, dungeon);
-            println!("{}\t{:?}\tyellow {:.0}\tblue {:.0}\tguessed {}\t{:?}", dungeon.layout, pick.door, pick.yellow, pick.blue, pick.guessed, start.elapsed());
-        }
-    }
 
     #[test]
     fn real_layout_reaches_a_key() {

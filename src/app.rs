@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Id, Key, Layout, Order, Pos2, Rect,
@@ -34,7 +34,7 @@ fn feed_or_default(feed: &str) -> String {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum WinMode { Normal, OnTop, OverGame, ShowButton }
+enum WinMode { Normal, OnTop, ShowButton }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stop { Key(usize), Egg(usize) }
@@ -50,7 +50,6 @@ struct MapState {
     fitted: bool,
     fit: f32,
     zoom: f32,
-    over_game: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -169,10 +168,6 @@ pub struct HeistApp {
     installing: bool,
     feed_open: bool,
     detector: Detector,
-    /// Better entrance per map id, filled in by a background thread at startup.
-    door_picks: Arc<Mutex<HashMap<u32, data::DoorPick>>>,
-    /// The background thread has gone through every map (a map whose picture failed to load has no pick).
-    door_picks_done: Arc<AtomicBool>,
     /// Layout auto-detect last opened; a map picked by hand stays until the game shows another.
     auto_last: Option<u32>,
 }
@@ -256,28 +251,10 @@ impl HeistApp {
             })
             .collect();
         let detector = Detector::new(cc.egui_ctx.clone(), maps, settings.auto_detect);
-        // Each map's better entrance takes up to a third of a second to walk out, so all are done once, off the UI thread.
-        let door_picks = Arc::new(Mutex::new(HashMap::new()));
-        let door_picks_done = Arc::new(AtomicBool::new(false));
-        {
-            let (picks, done, list, root, ctx) = (door_picks.clone(), door_picks_done.clone(), dungeons.clone(), assets.clone(), cc.egui_ctx.clone());
-            std::thread::spawn(move || {
-                for dungeon in &list {
-                    let Some(grid) = load_grid(&root, dungeon) else { continue };
-                    let pick = route::best_door(&grid, dungeon);
-                    if let Ok(mut picks) = picks.lock() { picks.insert(dungeon.id, pick); }
-                    ctx.request_repaint();
-                }
-                done.store(true, Ordering::SeqCst);
-                ctx.request_repaint();
-            });
-        }
         Self {
             dungeons,
             assets,
             detector,
-            door_picks,
-            door_picks_done,
             auto_last: None,
             settings,
             screen: Screen::Home,
@@ -341,8 +318,6 @@ impl HeistApp {
     fn desired_win(&self) -> WinMode {
         if matches!(self.screen, Screen::Hidden(_)) {
             WinMode::ShowButton
-        } else if matches!(&self.screen, Screen::Map(state) if state.over_game) {
-            WinMode::OverGame
         } else if self.settings.on_top {
             WinMode::OnTop
         } else {
@@ -369,7 +344,6 @@ impl HeistApp {
             fitted: false,
             fit: 1.0,
             zoom,
-            over_game: false,
         });
         self.map_tex = None;
         self.route.clear();
@@ -447,13 +421,13 @@ impl HeistApp {
         state.stops = next_stops(std::mem::take(&mut state.stops), target);
     }
 
-    /// Opens the layout the game shows, keeping hide, over-game and header as they were.
+    /// Opens the layout the game shows, keeping hide and header as they were.
     fn auto_open(&mut self, ctx: &egui::Context, layout: u32) {
         let Some(dungeon) = self.dungeons.iter().find(|d| d.layout == layout).cloned() else { return };
-        let (open, hidden, chrome, over_game) = match &self.screen {
-            Screen::Map(s) => (Some(s.id), false, s.chrome, s.over_game),
-            Screen::Hidden(s) => (Some(s.id), true, s.chrome, s.over_game),
-            Screen::Home => (None, false, true, false),
+        let (open, hidden, chrome) = match &self.screen {
+            Screen::Map(s) => (Some(s.id), false, s.chrome),
+            Screen::Hidden(s) => (Some(s.id), true, s.chrome),
+            Screen::Home => (None, false, true),
         };
         let repeat = self.auto_last == Some(layout);
         self.auto_last = Some(layout);
@@ -468,7 +442,7 @@ impl HeistApp {
         }
         if dungeon.zone != CAVES { self.caves_only = false; }
         self.open_map(dungeon.id);
-        if let Screen::Map(state) = &mut self.screen { state.chrome = chrome; state.over_game = over_game; }
+        if let Screen::Map(state) = &mut self.screen { state.chrome = chrome; }
         if hidden { self.toggle_hide(); }
         self.persist();
     }
@@ -484,7 +458,7 @@ impl HeistApp {
 impl eframe::App for HeistApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         match self.desired_win() {
-            WinMode::OverGame | WinMode::ShowButton => [0.0, 0.0, 0.0, 0.0],
+            WinMode::ShowButton => [0.0, 0.0, 0.0, 0.0],
             _ => [7.0 / 255.0, 7.0 / 255.0, 6.0 / 255.0, 1.0],
         }
     }
@@ -506,7 +480,7 @@ impl eframe::App for HeistApp {
         self.pump_thumb(ctx);
         self.sync_window(ctx);
         self.keys(ctx);
-        let transparent = matches!(self.desired_win(), WinMode::OverGame | WinMode::ShowButton);
+        let transparent = self.desired_win() == WinMode::ShowButton;
         let frame = if transparent { Frame::NONE.fill(Color32::TRANSPARENT) } else { Frame::NONE.fill(BG) };
         match &self.screen {
             Screen::Hidden(_) => self.show_button(ctx),
@@ -568,11 +542,6 @@ impl HeistApp {
                         self.show_pos = show_pos_on_screen(self.show_pos, mon);
                     }
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(self.show_pos));
-                }
-                WinMode::OverGame => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Transparent(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
                 }
                 WinMode::OnTop => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Transparent(false));
@@ -699,7 +668,6 @@ impl HeistApp {
                 self.collectible_grid(ui);
             } else {
                 let shown = self.shown();
-                self.door_advice(ui, &shown);
                 let width = ui.available_width();
                 let height = ui.available_height();
                 // Ctrl + wheel arrives as zoom_delta (egui keeps it out of the scroll area), so it only resizes the cards.
@@ -718,45 +686,6 @@ impl HeistApp {
         self.draw_difficulty_popup(ctx);
         self.draw_cog_popup(ctx);
         if let Some(way) = self.compare { self.compare_modal(ctx, way); }
-    }
-
-    /// The entrance to take before the layout is known: which door wins over the maps shown.
-    fn door_advice(&self, ui: &mut egui::Ui, shown: &[Dungeon]) {
-        let picks: Vec<data::DoorPick> = {
-            let Ok(all) = self.door_picks.lock() else { return };
-            shown.iter().filter_map(|d| all.get(&d.id).copied()).collect()
-        };
-        // Wait for the background thread so the counts never describe half a pool.
-        if picks.len() < shown.len() && !self.door_picks_done.load(Ordering::SeqCst) { return; }
-        let Some(pool) = data::pool_pick(&picks) else { return };
-        let (headline, color) = match (pool.door, pool.yellow.cmp(&pool.blue)) {
-            (Some(data::NearDoor::Blue), _) => ("Before you go in: blue door".to_owned(), BLUE),
-            (Some(data::NearDoor::Yellow), _) => ("Before you go in: orange door".to_owned(), ORANGE),
-            (None, std::cmp::Ordering::Greater) => ("Before you go in: either door, orange wins more maps".to_owned(), ORANGE),
-            (None, std::cmp::Ordering::Less) => ("Before you go in: either door, blue wins more maps".to_owned(), BLUE),
-            (None, std::cmp::Ordering::Equal) => ("Before you go in: either door".to_owned(), FG),
-        };
-        let walk = if pool.door.is_some() { format!("average walk to all keys {}% shorter", pool.shorter) } else { "average walk to all keys about the same".to_owned() };
-        let pool_name = format!("{}{}", difficulty_label(&self.settings.difficulty), if self.caves_only { " Caves" } else { "" });
-        let detail = format!("{pool_name}   ·   {walk}{}", if pool.guessed { " (estimate)" } else { "" });
-        let shown_frame = Frame::NONE.fill(SURFACE).stroke(Stroke::new(1.0, ACCENT)).inner_margin(vec2(12.0, 8.0)).corner_radius(8.0).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(headline).size(15.0).color(color).strong());
-                    ui.label(RichText::new(detail).size(12.0).color(MUTED));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(format!("Even {}", pool.even)).size(13.0).color(MUTED));
-                    ui.label(RichText::new(format!("Blue {}", pool.blue)).size(13.0).color(BLUE));
-                    ui.label(RichText::new(format!("Orange {}", pool.yellow)).size(13.0).color(ORANGE));
-                });
-            });
-        });
-        if pool.guessed {
-            shown_frame.response.on_hover_text("Some Caves key rooms are reached through passages the maps do not draw, so those legs count as straight lines.");
-        }
-        ui.add_space(6.0);
     }
 
     fn paint_home_grid(&mut self, ui: &mut egui::Ui, shown: &[Dungeon], width: f32, height: f32) {
@@ -791,24 +720,9 @@ impl HeistApp {
         }
         self.paint_doors(ui.painter(), map, dungeon);
         let font = FontId::new(13.0, FontFamily::Proportional);
-        let name = ui.painter().text(pos2(image.left() + 4.0, image.bottom()), Align2::LEFT_BOTTOM, format!("Layout {}", dungeon.layout), font.clone(), ACCENT);
-        let pick = self.door_picks.lock().ok().and_then(|picks| picks.get(&dungeon.id).and_then(|p| p.door));
-        let tag = match pick {
-            Some(data::NearDoor::Blue) => Some(("  ·  blue", BLUE)),
-            Some(data::NearDoor::Yellow) => Some(("  ·  orange", ORANGE)),
-            None => None,
-        };
-        let zone_left = if dungeon.zone.is_empty() {
-            image.right()
-        } else {
-            ui.painter().text(pos2(image.right() - 4.0, image.bottom()), Align2::RIGHT_BOTTOM, &dungeon.zone, font.clone(), BLUE).left()
-        };
-        if let Some((text, color)) = tag {
-            // Narrow cards have no room for both the tag and the zone name; the zone wins.
-            let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-            if name.right() + galley.size().x + 4.0 <= zone_left {
-                ui.painter().galley(pos2(name.right(), image.bottom() - galley.size().y), galley, color);
-            }
+        ui.painter().text(pos2(image.left() + 4.0, image.bottom()), Align2::LEFT_BOTTOM, format!("Layout {}", dungeon.layout), font.clone(), ACCENT);
+        if !dungeon.zone.is_empty() {
+            ui.painter().text(pos2(image.right() - 4.0, image.bottom()), Align2::RIGHT_BOTTOM, &dungeon.zone, font.clone(), BLUE);
         }
         ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(if hot { 1.5_f32 } else { 1.0 }, if hot { ACCENT } else { BORDER }), StrokeKind::Inside);
         if response.clicked() { self.open_map(dungeon.id); }
@@ -1228,18 +1142,6 @@ impl HeistApp {
                 if self.route_missing {
                     ui.label(RichText::new("·   No walking path on the map to this room").color(ACCENT).size(13.0));
                 }
-                let pick = self.door_picks.lock().ok().and_then(|picks| picks.get(&dungeon.id).copied());
-                if let Some(pick) = pick {
-                    let (text, color) = match pick.door {
-                        Some(data::NearDoor::Blue) => (format!("Enter by the blue door: {}% shorter to all keys", 100 - (100.0 * pick.blue / pick.yellow).round() as i32), BLUE),
-                        Some(data::NearDoor::Yellow) => (format!("Enter by the orange door: {}% shorter to all keys", 100 - (100.0 * pick.yellow / pick.blue).round() as i32), ORANGE),
-                        None => ("Either door: same walk to all keys".to_owned(), FG),
-                    };
-                    let shown = ui.label(RichText::new(format!("·   {text}{}", if pick.guessed { " (estimate)" } else { "" })).color(color).size(13.0).strong());
-                    if pick.guessed {
-                        shown.on_hover_text("Some key rooms here are reached through passages the map does not draw, so those legs are counted as straight lines.");
-                    }
-                }
             });
     }
 
@@ -1257,13 +1159,6 @@ impl HeistApp {
             if chip(ui, &pct, false).on_hover_text("Fit the whole map").clicked() { self.reset_zoom(); }
             if chip(ui, "+", false).clicked() { self.nudge_zoom(1.2); }
             if chip(ui, "Hide", false).on_hover_text("Hide the map. M, or Ctrl+M while the game is focused.").clicked() { self.toggle_hide(); }
-            let over = matches!(&self.screen, Screen::Map(state) if state.over_game);
-            if chip(ui, "Over game", over).clicked() {
-                if let Screen::Map(state) = &mut self.screen {
-                    state.over_game = !state.over_game;
-                    if state.over_game { self.settings.on_top = true; }
-                }
-            }
             let status = self.detector.status();
             if chip(ui, &status.label(), self.settings.auto_detect).on_hover_text(status.hint()).clicked() { self.toggle_auto(); }
             if matches!(status, detect::Status::Stopped(_))
@@ -1279,14 +1174,14 @@ impl HeistApp {
 
     fn step_map(&mut self, dir: i32) {
         let Screen::Map(state) = &self.screen else { return };
-        let (id, chrome, over_game) = (state.id, state.chrome, state.over_game);
+        let (id, chrome) = (state.id, state.chrome);
         let shown = self.shown();
         let Some(index) = shown.iter().position(|item| item.id == id) else { return };
         let next = (index as i32 + dir).rem_euclid(shown.len() as i32) as usize;
         let zoom = self.settings.zooms.get(&id).copied();
         if let Some(zoom) = zoom { self.settings.zooms.insert(id, zoom); }
         self.open_map(shown[next].id);
-        if let Screen::Map(state) = &mut self.screen { state.chrome = chrome; state.over_game = over_game; }
+        if let Screen::Map(state) = &mut self.screen { state.chrome = chrome; }
     }
 
     fn collect_rail(&mut self, ui: &mut egui::Ui, width: f32, height: f32) {

@@ -205,61 +205,6 @@ pub fn difficulty_label(difficulty: &str) -> &'static str {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NearDoor {
-    Blue,
-    Yellow,
-}
-
-/// The entrance to use: the one whose walk through every key room is shorter (route::best_door).
-#[derive(Clone, Copy, Debug)]
-pub struct DoorPick {
-    /// None when the two walks are within 5% of each other.
-    pub door: Option<NearDoor>,
-    /// Walk lengths in map pixels from the yellow (orange) and the blue door.
-    pub yellow: f32,
-    pub blue: f32,
-    /// Some leg had no drawn corridor (Caves tide passages) and was counted as a straight line.
-    pub guessed: bool,
-}
-
-/// Advice before entering, when the layout is not known yet: the picks of every map in the pool.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PoolPick {
-    /// The door with the shorter walk summed over all maps; None when within 5%.
-    pub door: Option<NearDoor>,
-    pub blue: usize,
-    pub yellow: usize,
-    pub even: usize,
-    /// How much shorter, in percent, the picked door's summed walk is.
-    pub shorter: i32,
-    pub guessed: bool,
-}
-
-/// Each layout is taken as equally likely. None for an empty pool.
-pub fn pool_pick(picks: &[DoorPick]) -> Option<PoolPick> {
-    if picks.is_empty() { return None; }
-    let count = |door| picks.iter().filter(|p| p.door == door).count();
-    let yellow_sum: f32 = picks.iter().map(|p| p.yellow).sum();
-    let blue_sum: f32 = picks.iter().map(|p| p.blue).sum();
-    let (short, long) = (yellow_sum.min(blue_sum), yellow_sum.max(blue_sum));
-    let door = if long - short <= 0.05 * short {
-        None
-    } else if blue_sum < yellow_sum {
-        Some(NearDoor::Blue)
-    } else {
-        Some(NearDoor::Yellow)
-    };
-    Some(PoolPick {
-        door,
-        blue: count(Some(NearDoor::Blue)),
-        yellow: count(Some(NearDoor::Yellow)),
-        even: count(None),
-        shorter: if door.is_some() { 100 - (100.0 * short / long).round() as i32 } else { 0 },
-        guessed: picks.iter().any(|p| p.guessed),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,18 +253,6 @@ mod tests {
         assert_eq!(door_reach_label(0, 2), "Near");
         assert_eq!(door_reach_label(1, 2), "Far");
         assert_eq!(door_reach_label(1, 3), "Mid");
-    }
-
-    #[test]
-    fn pool_pick_sums_walks_and_counts_wins() {
-        let pick = |door, yellow, blue| DoorPick { door, yellow, blue, guessed: false };
-        // Orange wins two maps narrowly, blue wins one by a lot: blue is the better bet overall.
-        let pool = [pick(Some(NearDoor::Yellow), 100.0, 110.0), pick(Some(NearDoor::Yellow), 100.0, 110.0), pick(Some(NearDoor::Blue), 300.0, 100.0)];
-        let got = pool_pick(&pool).unwrap();
-        assert_eq!((got.door, got.yellow, got.blue, got.even, got.shorter), (Some(NearDoor::Blue), 2, 1, 0, 36));
-        let tie = pool_pick(&[pick(None, 0.0, 0.0)]).unwrap();
-        assert_eq!((tie.door, tie.shorter, tie.even), (None, 0, 1));
-        assert!(pool_pick(&[]).is_none());
     }
 
     #[test]
