@@ -66,7 +66,7 @@ pub fn lights(painter: &Painter, area: Rect, time: f64) {
 
 /// Snow draped over the top edge of a card, with a soft wavy lower edge.
 pub fn snow_cap(painter: &Painter, card: Rect, seed: usize) {
-    let (left, width) = (card.left() + 5.0, card.width() - 10.0);
+    let (left, width) = (card.left() + 11.0, card.width() - 13.0);
     let steps = (width / 4.0).ceil().max(1.0) as usize;
     let mut mesh = egui::Mesh::default();
     let mut edge = Vec::with_capacity(steps + 1);

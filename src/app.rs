@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Id, Key, Layout, Order, Pos2, Rect,
-    RichText, Sense, Stroke, StrokeKind, TextureHandle, UiBuilder, Vec2,
+    RichText, Sense, Stroke, TextureHandle, UiBuilder, Vec2,
 };
 
 use crate::collect::{COLLECTIBLES, SEASONS};
@@ -16,15 +16,19 @@ use crate::festive;
 use crate::route::{self, Px, WalkGrid};
 use crate::update::{self, Phase, Updater};
 
-const BG: Color32 = Color32::from_rgb(7, 7, 6);
-const SURFACE: Color32 = Color32::from_rgb(24, 22, 19);
-const FG: Color32 = Color32::from_rgb(236, 230, 218);
-const MUTED: Color32 = Color32::from_rgb(164, 156, 140);
-const ACCENT: Color32 = Color32::from_rgb(227, 155, 58);
+// Crystal cavern theme: deep-sea navy, crystal purple and aqua, corners cut like a gem.
+const BG: Color32 = Color32::from_rgb(14, 26, 43);
+const SURFACE: Color32 = Color32::from_rgb(27, 44, 71);
+/// Behind map and collectible pictures, darker than the page.
+const WELL: Color32 = Color32::from_rgb(10, 18, 32);
+const FG: Color32 = Color32::from_rgb(230, 243, 255);
+const MUTED: Color32 = Color32::from_rgb(156, 178, 206);
+const ACCENT: Color32 = Color32::from_rgb(178, 150, 255);
+const AQUA: Color32 = Color32::from_rgb(116, 219, 230);
 const BLUE: Color32 = Color32::from_rgb(74, 163, 255);
 const ORANGE: Color32 = Color32::from_rgb(255, 154, 26);
-const GREEN: Color32 = Color32::from_rgb(64, 186, 104);
-const BORDER: Color32 = Color32::from_rgb(58, 52, 44);
+const GREEN: Color32 = Color32::from_rgb(74, 205, 140);
+const BORDER: Color32 = Color32::from_rgb(61, 95, 134);
 const DEFAULT_FEED: &str = "https://github.com/scousersuk/EggheistV2/releases/latest/download/version.json";
 /// Where updates used to live; copies that still point there move to GitHub on start-up.
 const OLD_FEED: &str = "https://arrow-prism-mint-orbit.grok.me";
@@ -465,7 +469,7 @@ impl eframe::App for HeistApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         match self.desired_win() {
             WinMode::ShowButton => [0.0, 0.0, 0.0, 0.0],
-            _ => [7.0 / 255.0, 7.0 / 255.0, 6.0 / 255.0, 1.0],
+            _ => BG.to_normalized_gamma_f32(),
         }
     }
 
@@ -522,7 +526,7 @@ impl HeistApp {
         let Some(dungeon) = self.dungeons.get(self.thumb_i).cloned() else { self.thumb_i = 0; return; };
         self.thumb_i += 1;
         if self.thumbs.contains_key(&dungeon.id) { return; }
-        if let Ok(img) = self.read_image(&dungeon.src) {
+        if let Ok(img) = self.read_image(&dungeon.src).map(see_through) {
             let thumb = image::imageops::thumbnail(&img, 480, 320);
             self.thumbs.insert(dungeon.id, upload(ctx, &format!("thumb-{}", dungeon.id), &thumb));
         }
@@ -659,7 +663,7 @@ impl HeistApp {
             }
             if response.clicked() { self.toggle_hide(); }
             let color = if response.hovered() { ACCENT } else { BLUE };
-            ui.painter().rect(rect, CornerRadius::same(8), Color32::from_rgba_unmultiplied(7, 7, 6, 230), Stroke::new(1.5, color), StrokeKind::Inside);
+            gem(ui.painter(), rect, 8.0, BG.gamma_multiply(0.9), Stroke::new(1.5_f32, color));
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Show", FontId::new(15.0, FontFamily::Proportional), color);
         });
     }
@@ -722,10 +726,12 @@ impl HeistApp {
     fn home_card(&mut self, ui: &mut egui::Ui, dungeon: &Dungeon, card_w: f32, card_h: f32) {
         let (rect, response) = ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
         let hot = response.hovered();
-        ui.painter().rect_filled(rect, CornerRadius::same(8), BG);
+        gem(ui.painter(), rect, 10.0, SURFACE, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { ACCENT } else { BORDER }));
         // The bottom 16 points are the label line; the map fits above it.
         let image = rect.shrink(4.0);
-        let map = doors_fit(Rect::from_min_max(image.min, pos2(image.right(), image.bottom() - 16.0)), dungeon);
+        let well = Rect::from_min_max(image.min, pos2(image.right(), image.bottom() - 16.0));
+        gem(ui.painter(), well, 8.0, WELL, Stroke::NONE);
+        let map = doors_fit(well, dungeon);
         if let Some(thumb) = self.thumbs.get(&dungeon.id) {
             paint_contain(ui.painter(), map, thumb, dungeon.w as f32, dungeon.h as f32);
         }
@@ -733,9 +739,8 @@ impl HeistApp {
         let font = FontId::new(13.0, FontFamily::Proportional);
         ui.painter().text(pos2(image.left() + 4.0, image.bottom()), Align2::LEFT_BOTTOM, format!("Layout {}", dungeon.layout), font.clone(), ACCENT);
         if !dungeon.zone.is_empty() {
-            ui.painter().text(pos2(image.right() - 4.0, image.bottom()), Align2::RIGHT_BOTTOM, &dungeon.zone, font.clone(), BLUE);
+            ui.painter().text(pos2(image.right() - 4.0, image.bottom()), Align2::RIGHT_BOTTOM, &dungeon.zone, font.clone(), AQUA);
         }
-        ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(if hot { 1.5_f32 } else { 1.0 }, if hot { ACCENT } else { BORDER }), StrokeKind::Inside);
         if self.festive() { festive::snow_cap(ui.painter(), rect, dungeon.id as usize); }
         if response.clicked() { self.open_map(dungeon.id); }
     }
@@ -764,10 +769,10 @@ impl HeistApp {
                     let images: Vec<Option<TextureHandle>> = item.pieces.iter().map(|piece| self.collect_texture(&ctx, piece.file)).collect();
                     if complete && !editing {
                         let (rect, response) = ui.allocate_exact_size(vec2(188.0, 230.0), Sense::click());
-                        ui.painter().rect(rect, CornerRadius::same(10), SURFACE, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+                        gem(ui.painter(), rect, 10.0, SURFACE, Stroke::new(1.0, BORDER));
                         let image_rect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(164.0, 150.0));
                         let shown = item.pieces.get(1).unwrap_or(&item.pieces[0]);
-                        ui.painter().rect(image_rect, CornerRadius::same(8), BG, Stroke::new(2.0, GREEN), StrokeKind::Inside);
+                        gem(ui.painter(), image_rect, 8.0, WELL, Stroke::new(2.0, GREEN));
                         if let Some(tex) = self.collect_texture(&ctx, shown.file) {
                             paint_contain_tinted(ui.painter(), image_rect.shrink(8.0), &tex, Color32::WHITE);
                         }
@@ -781,7 +786,7 @@ impl HeistApp {
                     let size = if multi { vec2(300.0, 292.0) } else { vec2(292.0, 214.0) };
                     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                     let stroke = if picks.is_empty() { Stroke::new(1.0, BORDER) } else { Stroke::new(2.0, BLUE) };
-                    ui.painter().rect(rect, CornerRadius::same(10), SURFACE, stroke, StrokeKind::Inside);
+                    gem(ui.painter(), rect, 10.0, SURFACE, stroke);
                     let slots = piece_slots(rect, item.pieces.len());
                     let hit = if response.clicked() { response.interact_pointer_pos() } else { None };
                     let tick = if complete { Some(paint_complete_tick(ui.painter(), rect)) } else { None };
@@ -791,7 +796,7 @@ impl HeistApp {
                     for (index, slot) in slots.iter().enumerate() {
                         let selected = picks.contains(&(index as u8));
                         let hot = response.hovered() && response.hover_pos().is_some_and(|pos| slot.contains(pos));
-                        ui.painter().rect(*slot, CornerRadius::same(8), BG, Stroke::new(if selected || hot { 2.0 } else { 1.0 }, if selected { BLUE } else if hot { ACCENT } else { BORDER }), StrokeKind::Inside);
+                        gem(ui.painter(), *slot, 8.0, WELL, Stroke::new(if selected || hot { 2.0 } else { 1.0 }, if selected { BLUE } else if hot { ACCENT } else { BORDER }));
                         if let Some(tex) = images.get(index).and_then(|tex| tex.as_ref()) {
                             paint_contain_tinted(ui.painter(), slot.shrink(6.0), tex, if selected { Color32::WHITE } else { Color32::from_white_alpha(72) });
                         }
@@ -881,8 +886,8 @@ impl HeistApp {
     fn difficulty_button(&mut self, ui: &mut egui::Ui, width: f32) {
         let (rect, response) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::click());
         let hot = self.diff_open || response.hovered();
-        ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if hot { ACCENT } else { BORDER }), StrokeKind::Inside);
-        ui.painter().text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, difficulty_label(&self.settings.difficulty), FontId::new(15.0, FontFamily::Proportional), ACCENT);
+        gem(ui.painter(), rect, 8.0, ACCENT, Stroke::new(1.5, if hot { FG } else { ACCENT }));
+        ui.painter().text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, difficulty_label(&self.settings.difficulty), FontId::new(15.0, FontFamily::Proportional), WELL);
         self.diff_rect = rect;
         if response.clicked() { self.diff_open = !self.diff_open; self.cog_open = false; }
     }
@@ -890,7 +895,7 @@ impl HeistApp {
     fn collect_button(&mut self, ui: &mut egui::Ui, width: f32) {
         let on = self.collect_open;
         let (rect, response) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::click());
-        ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+        gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }));
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Collectibles", FontId::new(15.0, FontFamily::Proportional), if on { ACCENT } else { FG });
         if response.clicked() { self.collect_open = !self.collect_open; self.diff_open = false; self.cog_open = false; self.compare = None; }
     }
@@ -898,7 +903,7 @@ impl HeistApp {
     fn caves_button(&mut self, ui: &mut egui::Ui, width: f32) {
         let on = self.caves_only && !self.collect_open;
         let (rect, response) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::click());
-        ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+        gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }));
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, CAVES, FontId::new(15.0, FontFamily::Proportional), if on { ACCENT } else { FG });
         if response.on_hover_text("Show only the Crystal Cavern maps").clicked() {
             self.caves_only = !self.caves_only || self.collect_open;
@@ -913,7 +918,7 @@ impl HeistApp {
     fn on_top_button(&mut self, ui: &mut egui::Ui, width: f32) {
         let on = self.settings.on_top;
         let (rect, response) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::click());
-        ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+        gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }));
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, "On top", FontId::new(15.0, FontFamily::Proportional), if on { ACCENT } else { FG });
         if response.on_hover_text("Keep this window above the game").clicked() { self.settings.on_top = !self.settings.on_top; self.persist(); }
     }
@@ -922,7 +927,7 @@ impl HeistApp {
         let status = self.detector.status();
         let on = self.settings.auto_detect;
         let (rect, response) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::click());
-        ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+        gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }));
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, status.label(), FontId::new(15.0, FontFamily::Proportional), if on { ACCENT } else { FG });
         if response.on_hover_text(status.hint()).clicked() { self.toggle_auto(); }
     }
@@ -944,7 +949,7 @@ impl HeistApp {
     fn cog_button(&mut self, ui: &mut egui::Ui) {
         let (rect, response) = ui.allocate_exact_size(vec2(BAR_H, BAR_H), Sense::click());
         let hot = self.cog_open || response.hovered();
-        ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if hot { ACCENT } else { BORDER }), StrokeKind::Inside);
+        gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if hot { ACCENT } else { BORDER }));
         paint_cog(ui.painter(), rect.center(), if hot { ACCENT } else { FG });
         if self.festive() { festive::santa_hat(ui.painter(), rect.center() - vec2(0.0, 8.0)); }
         self.cog_rect = rect;
@@ -961,7 +966,7 @@ impl HeistApp {
         let pos = self.diff_rect.left_top();
         let mut picked = None;
         let area = egui::Area::new(Id::new("diff-pop")).order(Order::Foreground).fixed_pos(pos).pivot(Align2::LEFT_BOTTOM).show(ctx, |ui| {
-            Frame::NONE.fill(SURFACE).stroke(Stroke::new(1.0, BORDER)).inner_margin(6.0).corner_radius(8.0).show(ui, |ui| {
+            gem_frame(ui, 6, SURFACE, |ui| {
                 for difficulty in data::DIFFICULTIES {
                     if difficulty == self.settings.difficulty { continue; }
                     if ui.add(egui::Button::new(RichText::new(difficulty_label(difficulty)).size(15.0).color(FG)).fill(SURFACE).min_size(vec2(self.diff_rect.width() - 12.0, 34.0))).clicked() {
@@ -989,7 +994,7 @@ impl HeistApp {
         let mut toggles = Vec::new();
         let mut check = false;
         let area = egui::Area::new(Id::new("cog-pop")).order(Order::Foreground).fixed_pos(pos).pivot(Align2::RIGHT_BOTTOM).show(ctx, |ui| {
-            Frame::NONE.fill(SURFACE).stroke(Stroke::new(1.0, BORDER)).inner_margin(10.0).corner_radius(8.0).show(ui, |ui| {
+            gem_frame(ui, 10, SURFACE, |ui| {
                 ui.set_min_width(220.0);
                 ui.label(RichText::new("Blue rings").color(MUTED).size(12.0));
                 for (label, on) in [("Door", self.settings.door), ("Key", self.settings.key), ("Egg", self.settings.egg)] {
@@ -1060,7 +1065,7 @@ impl HeistApp {
         self.ensure_route(&dungeon, &stops);
         self.ensure_marks(ctx);
         if self.map_tex.as_ref().map(|(id, _)| *id) != Some(dungeon.id) {
-            if let Ok(img) = self.read_image(&dungeon.src) {
+            if let Ok(img) = self.read_image(&dungeon.src).map(see_through) {
                 self.map_tex = Some((dungeon.id, upload(ctx, &format!("map-{}", dungeon.id), &img)));
             }
         }
@@ -1283,7 +1288,7 @@ impl HeistApp {
             let map_h = maps.iter().map(|d| (card_w - 16.0) * d.h as f32 / d.w.max(1) as f32).fold(0.0, f32::max);
             let card_h = (map_h + 44.0).min(full.height() - 56.0 - 94.0);
             let panel = Rect::from_center_size(full.center(), vec2(full.width() - 56.0, card_h + 94.0));
-            ui.painter().rect(panel, CornerRadius::same(12), BG, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+            gem(ui.painter(), panel, 12.0, BG, Stroke::new(1.0, BORDER));
             ui.painter().text(panel.min + vec2(20.0, 16.0), Align2::LEFT_TOP, format!("Blue door is {} the yellow door", way.label()), FontId::new(22.0, FontFamily::Proportional), FG);
             ui.painter().text(panel.min + vec2(20.0, 46.0), Align2::LEFT_TOP, "Near is the shorter gap between the doors. Pick the map that matches.", FontId::new(14.0, FontFamily::Proportional), MUTED);
             if chip_at(ui, panel.right_top() + vec2(-88.0, 16.0), "Close").clicked() { close = true; }
@@ -1291,9 +1296,9 @@ impl HeistApp {
             for (index, dungeon) in maps.iter().enumerate() {
                 let card = Rect::from_min_size(pos2(body.left() + index as f32 * (card_w + gap), body.top()), vec2(card_w, body.height()));
                 let response = ui.interact(card, Id::new(("compare-card", dungeon.id)), Sense::click());
-                ui.painter().rect(card, CornerRadius::same(10), SURFACE, Stroke::new(if response.hovered() { 1.5 } else { 1.0 }, if response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+                gem(ui.painter(), card, 10.0, SURFACE, Stroke::new(if response.hovered() { 1.5 } else { 1.0 }, if response.hovered() { ACCENT } else { BORDER }));
                 let image = Rect::from_min_max(card.min + vec2(8.0, 8.0), pos2(card.right() - 8.0, card.bottom() - 36.0));
-                ui.painter().rect_filled(image, CornerRadius::same(6), BG);
+                gem(ui.painter(), image, 6.0, WELL, Stroke::NONE);
                 let image = doors_fit(image, dungeon);
                 if let Some(thumb) = self.thumbs.get(&dungeon.id) { paint_contain(ui.painter(), image, thumb, dungeon.w as f32, dungeon.h as f32); }
                 self.paint_doors(ui.painter(), image, dungeon);
@@ -1417,7 +1422,7 @@ struct RailPlaced { header: Rect, cards: Vec<Rect>, tick_right: f32 }
 
 fn layout_collect_rail(ui: &mut egui::Ui, width: f32, height: f32, sections: &[(String, Vec<RailEntry>)]) -> RailPlaced {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    ui.painter().rect(rect, CornerRadius::same(10), SURFACE, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    gem(ui.painter(), rect, 10.0, SURFACE, Stroke::new(1.0, BORDER));
     let inner = rect.shrink(8.0);
     let mut child = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)).id_salt("collect-rail"));
     let mut header = Rect::NOTHING;
@@ -1443,7 +1448,7 @@ fn layout_collect_rail(ui: &mut egui::Ui, width: f32, height: f32, sections: &[(
             }
             let row_h = (30.0_f32 + rows * 16.0).max(68.0);
             let (row, _) = ui.allocate_exact_size(vec2(inner.width() - 8.0, row_h), Sense::hover());
-            ui.painter().rect(row, CornerRadius::same(8), BG, Stroke::new(if owned { 1.5 } else { 1.0 }, if owned { color } else { BORDER }), StrokeKind::Inside);
+            gem(ui.painter(), row, 8.0, WELL, Stroke::new(if owned { 1.5 } else { 1.0 }, if owned { color } else { BORDER }));
             let image = Rect::from_min_size(pos2(row.left() + 6.0, row.center().y - 28.0), vec2(56.0, 56.0));
             if let Some(tex) = &entry.image { paint_contain_tinted(ui.painter(), image, tex, if owned { Color32::WHITE } else { Color32::from_white_alpha(150) }); }
             ui.painter().text(row.min + vec2(TEXT_X, 6.0), Align2::LEFT_TOP, &entry.name, FontId::new(12.0, FontFamily::Proportional), if owned { color } else { FG });
@@ -1455,7 +1460,7 @@ fn layout_collect_rail(ui: &mut egui::Ui, width: f32, height: f32, sections: &[(
                 let center = tick_at + vec2(6.0, 6.0);
                 if *on {
                     ui.painter().circle_filled(center, 6.0, tick_color);
-                    let stroke = Stroke::new(1.5, Color32::from_rgb(7, 7, 6));
+                    let stroke = Stroke::new(1.5, WELL);
                     ui.painter().line_segment([center + vec2(-3.0, 0.2), center + vec2(-0.8, 2.4)], stroke);
                     ui.painter().line_segment([center + vec2(-0.8, 2.4), center + vec2(3.4, -2.8)], stroke);
                 } else {
@@ -1498,10 +1503,41 @@ fn piece_slots(rect: Rect, count: usize) -> Vec<Rect> {
 fn paint_complete_tick(painter: &egui::Painter, rect: Rect) -> Rect {
     let center = rect.right_bottom() + vec2(-22.0, -22.0);
     painter.circle_filled(center, 13.0, GREEN);
-    let stroke = Stroke::new(2.4, Color32::from_rgb(7, 7, 6));
+    let stroke = Stroke::new(2.4, WELL);
     painter.line_segment([center + vec2(-6.0, 0.5), center + vec2(-1.5, 5.0)], stroke);
     painter.line_segment([center + vec2(-1.5, 5.0), center + vec2(7.0, -6.0)], stroke);
     Rect::from_center_size(center, vec2(28.0, 28.0))
+}
+
+/// Map pictures are solid black where there is no room; let the theme show there instead.
+fn see_through(mut img: image::RgbaImage) -> image::RgbaImage {
+    for p in img.pixels_mut() {
+        if p.0[0].max(p.0[1]).max(p.0[2]) < 3 { p.0[3] = 0; }
+    }
+    img
+}
+
+/// A box with its top-left and bottom-right corners cut; the line stays inside `rect`.
+fn gem_shape(rect: Rect, cut: f32, fill: Color32, stroke: Stroke) -> egui::Shape {
+    let r = rect.shrink(stroke.width / 2.0);
+    let c = cut.min(r.width() / 2.0).min(r.height() / 2.0);
+    egui::Shape::convex_polygon(
+        vec![
+            pos2(r.left() + c, r.top()), r.right_top(), pos2(r.right(), r.bottom() - c),
+            pos2(r.right() - c, r.bottom()), r.left_bottom(), pos2(r.left(), r.top() + c),
+        ],
+        fill,
+        stroke,
+    )
+}
+
+fn gem(painter: &egui::Painter, rect: Rect, cut: f32, fill: Color32, stroke: Stroke) { painter.add(gem_shape(rect, cut, fill, stroke)); }
+
+/// A popup with cut corners, sized to what `add` puts in it.
+fn gem_frame<R>(ui: &mut egui::Ui, margin: i8, fill: Color32, add: impl FnOnce(&mut egui::Ui) -> R) {
+    let back = ui.painter().add(egui::Shape::Noop);
+    let rect = Frame::NONE.inner_margin(margin).show(ui, add).response.rect;
+    ui.painter().set(back, gem_shape(rect, 10.0, fill, Stroke::new(1.0, BORDER)));
 }
 
 fn upload(ctx: &egui::Context, name: &str, img: &image::RgbaImage) -> TextureHandle {
@@ -1647,7 +1683,7 @@ fn arrow_row_width(groups: &[DoorGroup<'_>]) -> f32 {
 fn arrow_button(ui: &mut egui::Ui, way: DoorWay, caption: &str, single: bool, active: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(if single { 40.0 } else { 54.0 }, BAR_H), Sense::click());
     let color = if active || response.hovered() { ACCENT } else { FG };
-    ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if active || response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+    gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if active || response.hovered() { ACCENT } else { BORDER }));
     paint_way_arrow(ui.painter(), rect.center() + vec2(0.0, -6.0), way, color);
     ui.painter().text(rect.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, caption, FontId::new(10.0, FontFamily::Proportional), MUTED);
     response
@@ -1673,7 +1709,7 @@ fn paint_way_arrow(painter: &egui::Painter, center: Pos2, way: DoorWay, color: C
 fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
     let width = (text.len() as f32 * 8.0 + 28.0).max(44.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
-    ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+    gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if on || response.hovered() { ACCENT } else { BORDER }));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(14.0, FontFamily::Proportional), if on { ACCENT } else { FG });
     response
 }
@@ -1681,7 +1717,7 @@ fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
 fn chip_at(ui: &mut egui::Ui, pos: Pos2, text: &str) -> egui::Response {
     let rect = Rect::from_min_size(pos, vec2(72.0, 32.0));
     let response = ui.interact(rect, Id::new(("chip", text, pos.x as i32)), Sense::click());
-    ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if response.hovered() { ACCENT } else { BORDER }), StrokeKind::Inside);
+    gem(ui.painter(), rect, 8.0, SURFACE, Stroke::new(1.0, if response.hovered() { ACCENT } else { BORDER }));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(14.0, FontFamily::Proportional), FG);
     response
 }
@@ -1707,7 +1743,7 @@ fn update_view(phase: &Phase, declined: bool, skipped: &str, started: bool) -> U
 
 fn update_card(ctx: &egui::Context, add: impl FnOnce(&mut egui::Ui)) {
     egui::Area::new(Id::new("update-ask")).order(Order::Foreground).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
-        Frame::NONE.fill(BG).stroke(Stroke::new(1.0, BORDER)).inner_margin(16.0).corner_radius(12.0).show(ui, |ui| {
+        gem_frame(ui, 16, BG, |ui| {
             ui.set_min_width(360.0);
             ui.set_max_width(460.0);
             add(ui);
@@ -1758,7 +1794,17 @@ fn paint_cog(painter: &egui::Painter, center: Pos2, color: Color32) {
 }
 
 fn style(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals { dark_mode: true, panel_fill: BG, window_fill: BG, extreme_bg_color: BG, ..egui::Visuals::dark() });
+    let mut visuals = egui::Visuals { panel_fill: BG, window_fill: SURFACE, window_stroke: Stroke::new(1.0, BORDER), extreme_bg_color: WELL, ..egui::Visuals::dark() };
+    visuals.selection.bg_fill = ACCENT.gamma_multiply(0.5);
+    visuals.widgets.noninteractive.fg_stroke.color = FG;
+    for (widget, fill) in [(&mut visuals.widgets.inactive, BORDER), (&mut visuals.widgets.hovered, BORDER), (&mut visuals.widgets.active, ACCENT.gamma_multiply(0.5))] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.fg_stroke.color = FG;
+        widget.corner_radius = CornerRadius::same(2);
+    }
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+    ctx.set_visuals(visuals);
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = vec2(8.0, 6.0);
     style.text_styles.insert(egui::TextStyle::Body, FontId::new(15.0, FontFamily::Proportional));
@@ -1882,6 +1928,13 @@ mod tests {
         assert!(second.top() >= first.bottom() - 1.0, "second collectible should be below the first");
         assert!(placed.tick_right <= first.right() + 1.0 || placed.tick_right <= second.right() + 1.0);
         assert!(first.center().y < 220.0, "first card should be near the top, y {}", first.center().y);
+    }
+
+    #[test]
+    fn empty_map_area_is_see_through_and_rooms_are_not() {
+        let img = image::RgbaImage::from_fn(2, 1, |x, _| image::Rgba(if x == 0 { [0, 0, 0, 255] } else { [60, 56, 63, 255] }));
+        let out = see_through(img);
+        assert_eq!((out.get_pixel(0, 0).0[3], out.get_pixel(1, 0).0[3]), (0, 255));
     }
 
     #[test]
