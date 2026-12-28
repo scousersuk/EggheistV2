@@ -12,6 +12,7 @@ use egui::{
 use crate::collect::{COLLECTIBLES, SEASONS};
 use crate::data::{self, CAVES, difficulty_label, difficulty_title, door_groups, door_reach_label, DoorGroup, DoorWay, Dungeon, Spot, APP_VERSION};
 use crate::detect::{self, Detector};
+use crate::festive;
 use crate::route::{self, Px, WalkGrid};
 use crate::update::{self, Phase, Updater};
 
@@ -79,6 +80,8 @@ pub struct Settings {
     #[serde(default = "yes")] pub altar: bool,
     /// Show the Caves key room teleports.
     #[serde(default = "yes")] pub teleport: bool,
+    /// Christmas decorations, shown only in season.
+    #[serde(default = "yes")] pub festive: bool,
 }
 
 fn yes() -> bool { true }
@@ -104,6 +107,7 @@ impl Default for Settings {
             auto_detect: false,
             altar: true,
             teleport: true,
+            festive: true,
         }
     }
 }
@@ -310,6 +314,8 @@ impl HeistApp {
         let maps = if self.caves_only { data::only_caves(maps) } else { maps };
         maps.into_iter().cloned().collect()
     }
+
+    fn festive(&self) -> bool { self.settings.festive && festive::in_season() }
 
     fn has_caves(&self) -> bool {
         data::maps_for(&self.dungeons, &self.settings.difficulty).iter().any(|d| d.zone == CAVES)
@@ -682,6 +688,11 @@ impl HeistApp {
                     self.paint_home_grid(ui, &shown, width, height);
                 });
             }
+            if self.festive() {
+                let area = ui.max_rect().expand(6.0);
+                festive::snow(&ui.painter().with_clip_rect(area), area, ui.input(|i| i.time));
+                festive::animate(ctx);
+            }
         });
         self.draw_difficulty_popup(ctx);
         self.draw_cog_popup(ctx);
@@ -725,6 +736,7 @@ impl HeistApp {
             ui.painter().text(pos2(image.right() - 4.0, image.bottom()), Align2::RIGHT_BOTTOM, &dungeon.zone, font.clone(), BLUE);
         }
         ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(if hot { 1.5_f32 } else { 1.0 }, if hot { ACCENT } else { BORDER }), StrokeKind::Inside);
+        if self.festive() { festive::snow_cap(ui.painter(), rect, dungeon.id as usize); }
         if response.clicked() { self.open_map(dungeon.id); }
     }
 
@@ -827,10 +839,13 @@ impl HeistApp {
     }
 
     fn bottom_bar(&mut self, ctx: &egui::Context) {
-        let frame = Frame::NONE.fill(BG).inner_margin(egui::Margin::symmetric(8, 6));
+        let festive = self.festive();
+        let top = if festive { 6 + festive::LIGHTS_H } else { 6 };
+        let frame = Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 8, right: 8, top, bottom: 6 });
         egui::TopBottomPanel::bottom("bar").frame(frame).show(ctx, |ui| {
             let line = ui.clip_rect();
             ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0, BORDER));
+            if festive { festive::lights(ui.painter(), line, ui.input(|i| i.time)); }
             let shown = self.shown();
             let refs: Vec<&Dungeon> = shown.iter().collect();
             let groups = door_groups(&refs);
@@ -931,6 +946,7 @@ impl HeistApp {
         let hot = self.cog_open || response.hovered();
         ui.painter().rect(rect, CornerRadius::same(8), SURFACE, Stroke::new(1.0, if hot { ACCENT } else { BORDER }), StrokeKind::Inside);
         paint_cog(ui.painter(), rect.center(), if hot { ACCENT } else { FG });
+        if self.festive() { festive::santa_hat(ui.painter(), rect.center() - vec2(0.0, 8.0)); }
         self.cog_rect = rect;
         if response.on_hover_text("Door, key and egg rings, and updates").clicked() { self.cog_open = !self.cog_open; self.diff_open = false; }
     }
@@ -987,6 +1003,11 @@ impl HeistApp {
                 if ring_toggle(ui, "Key room teleports", self.settings.teleport)
                     .on_hover_text("Gold: teleport out of a key room. Grey: possible teleport into a key room, not confirmed; only some are live each run.")
                     .clicked() { toggles.push("Teleport"); }
+                if festive::in_season() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Christmas").color(MUTED).size(12.0));
+                    if ring_toggle(ui, "Festive cheer", self.settings.festive).on_hover_text("Snow and lights on the home screen, until 6 January").clicked() { toggles.push("Festive"); }
+                }
                 ui.add_space(8.0);
                 ui.label(RichText::new(format!("Version {APP_VERSION}")).color(MUTED).size(12.0));
                 match &self.updater.phase {
@@ -1018,6 +1039,7 @@ impl HeistApp {
                 "Egg" => self.settings.egg = !self.settings.egg,
                 "Altar" => self.settings.altar = !self.settings.altar,
                 "Teleport" => self.settings.teleport = !self.settings.teleport,
+                "Festive" => self.settings.festive = !self.settings.festive,
                 _ => {}
             }
             self.persist();

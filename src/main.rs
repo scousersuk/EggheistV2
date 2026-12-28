@@ -4,6 +4,7 @@ mod app;
 mod collect;
 mod data;
 mod detect;
+mod festive;
 mod route;
 mod update;
 
